@@ -37,7 +37,7 @@ def load_metadata(path=None):
     data = yaml.load(raw.decode('utf-8'), Loader=DeclarationLoader)
     if (not isinstance(data, dict) or type(data.get('schema_version')) is not int or data.get('schema_version') != 1
             or data.get('channel_id') != 'grok' or not isinstance(data.get('capabilities'), list)
-            or set(data) - {'schema_version', 'channel_id', 'channel_name', 'channel_logo', 'capabilities'}
+            or set(data) - {'schema_version', 'channel_id', 'channel_name', 'channel_logo', 'capabilities', 'activity'}
             or len(data['capabilities']) > 64):
         raise ValueError('invalid_channel_metadata')
     seen = set()

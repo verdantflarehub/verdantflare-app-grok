@@ -36,6 +36,16 @@ class CapabilitiesTests(unittest.TestCase):
         self.assertEqual(project(loaded, 'image-mcp', self.execution)['capabilities'], [])
         self.assertEqual(loaded['capabilities'][0]['execution_state'], 'enabled')
 
+    def test_activity_declaration_for_runtime_upgrade_gate_is_accepted(self):
+        self.path.write_text(json.dumps({'schema_version': 1, 'channel_id': 'grok', 'capabilities': [self.cap],
+                                         'activity': {'service': 'grok-channel', 'port': 8000, 'path': '/v1/activity'}}),
+                             encoding='utf-8')
+        self.assertEqual(len(load_metadata(self.path)['capabilities']), 1)
+        self.path.write_text(json.dumps({'schema_version': 1, 'channel_id': 'grok', 'capabilities': [self.cap], 'other': 1}),
+                             encoding='utf-8')
+        with self.assertRaises(ValueError):
+            load_metadata(self.path)
+
     def test_missing_file_has_no_fabricated_models_and_invalid_names_fail(self):
         self.assertEqual(load_metadata('')['capabilities'], [])
         for name in ['grok-imagine-video', '\ufffdBroken']:
