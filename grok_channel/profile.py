@@ -47,7 +47,7 @@ def registration(value):
     percentages = ('plus_used_percent', 'build_used_percent', 'chat_used_percent', 'bot_used_percent')
     times = ('plus_reset_at', 'plus_observed_at', 'bot_reset_at', 'bot_observed_at', 'observed_at')
     if not isinstance(value, dict) or set(value) - set(percentages + times + (
-            'membership_tier', 'membership_expiry', 'extra_credit_usd', 'auto_recharge', 'note', 'budget_limit', 'video_limits')):
+            'membership_tier', 'membership_expiry', 'extra_credit_usd', 'auto_recharge', 'note', 'video_limits')):
         raise ValueError('invalid_registration')
     result = dict(value)
     if 'video_limits' in result:
@@ -71,9 +71,8 @@ def registration(value):
             raise ValueError('invalid_timestamp')
         if result.get(field):
             timestamp(result[field])
-    for field in ('extra_credit_usd', 'budget_limit'):
-        if result.get(field) is not None:
-            result[field] = number(result[field])
+    if result.get('extra_credit_usd') is not None:
+        result['extra_credit_usd'] = number(result['extra_credit_usd'])
     if result.get('auto_recharge', 'unknown') not in {'unknown', 'on', 'off'}:
         raise ValueError('invalid_auto_recharge')
     for field, inputs in (('plus_observed_at', percentages[:3]), ('bot_observed_at', ('bot_used_percent',)),

@@ -42,14 +42,26 @@ class ExecutionTests(unittest.TestCase):
         self.addCleanup(self.http.close)
         self.service = Grok(Store(str(self.path),self.key),self.http)
         account = self.service.accounts.create('org','admin','create',{'api_url':'https://gateway.example.invalid/v1',
-            'api_key':'synthetic-test-key','proxy':{'mode':'direct'},'default':True,'registration':{'budget_limit':'20'}})
+            'api_key':'synthetic-test-key','proxy':{'mode':'direct'},'default':True,'registration':{}})
         self.account = self.service.accounts.checked('org','admin',account['account_id'],1,'active')
         self.api = TestClient(create_execution(self.service,'e'*40)); self.addCleanup(self.api.close)
         self.headers = {'Authorization':'Bearer '+'e'*40,'X-Organization-Id':'org','X-Caller-Id':'image-mcp'}
 
     def submit(self, operation='task', **changes):
         return self.api.post('/v1/calls',headers=self.headers,json={'idempotency_key':operation,'task_id':operation,
-            'model_id':'grok-imagine-image-2.0','capability':'image','payload':{'prompt':'synthetic test'},'budget_limit':'2',**changes})
+            'model_id':'grok-imagine-image-2.0','capability':'image','payload':{'prompt':'synthetic test'},**changes})
+
+    def test_budget_does_not_create_calls_or_expose_quota(self):
+        for media, model in (("image", "grok-imagine-image-2.0"), ("video", "grok-imagine-video")):
+            headers = self.headers | {"X-Caller-Id": media + "-mcp"}
+            quote = self.api.post("/v1/budget", headers=headers, json=dict(model_id=model, capability=media))
+            self.assertEqual(quote.json(), dict(unit='USD', amount=None, reason="rate_unknown"))
+        reply = self.submit(budget_limit="2")
+        self.assertEqual(reply.status_code, 422)
+        self.assertEqual(reply.json()["field"], "budget_limit")
+        with self.service.calls.store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM channel_calls").fetchone()[0], 0)
+        self.assertFalse(self.requests)
 
     def test_generate_once_and_read_encrypted_result_after_archival(self):
         response = self.submit(); self.assertEqual(response.status_code,200,response.text)
@@ -81,7 +93,7 @@ class ExecutionTests(unittest.TestCase):
             self.assertIsNone(result['accepted']); self.assertEqual(self.submit(mode).json(),result)
             reopened=Grok(Store(str(self.path),self.key),self.http)
             self.assertEqual(reopened.execution.submit('org','image-mcp',mode,mode,'grok-imagine-image-2.0',
-                {'prompt':'synthetic test'},None,'2'),result)
+                {'prompt':'synthetic test'},None),result)
         self.assertEqual(len(self.requests),3)
 
     def test_rejection_does_not_resubmit_or_charge_reservation(self):
@@ -113,7 +125,7 @@ class ExecutionTests(unittest.TestCase):
             {'payload':{'prompt':'test','image':{'url':'https://unapproved.invalid/a.png'}}},
             {'payload':{'prompt':'test','action':'edit','image':{'mime_type':'image/jpeg','data':IMAGE}}},
             {'payload':{'prompt':'test','aspect_ratio':'21:9'}}):
-            self.assertIn(self.submit(**change).status_code,{400,409})
+            self.assertIn(self.submit(**change).status_code, {422} if 'budget_limit' in change else {400, 409})
         self.assertEqual(self.requests,[])
 
     def test_execution_identity_and_cross_org_recovery_are_enforced(self):
@@ -143,8 +155,7 @@ class ExecutionTests(unittest.TestCase):
         self.addCleanup(self.service.client.close)
         submitted = self.api.post('/v1/calls', headers=video_headers, json={
             'idempotency_key': 'vid-task', 'task_id': 'vid-task', 'model_id': 'grok-imagine-video',
-            'capability': 'video', 'payload': {'prompt': 'video test', 'duration': 5, 'resolution': '720p', 'aspect_ratio': '16:9'},
-            'budget_limit': '2'})
+            'capability': 'video', 'payload': {'prompt': 'video test', 'duration': 5, 'resolution': '720p', 'aspect_ratio': '16:9'}})
         self.assertEqual(submitted.status_code, 200, submitted.text)
         call = submitted.json()
         self.assertEqual(call['state'], 'in_progress')

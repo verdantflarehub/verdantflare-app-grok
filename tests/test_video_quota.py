@@ -44,7 +44,7 @@ class VideoQuotaTests(unittest.TestCase):
 
     def reserve(self, operation, media='video'):
         return self.service.calls.reserve('org', 'video-mcp' if media == 'video' else 'image-mcp',
-            operation, operation, 'grok-imagine-video-1.5', {'prompt': 'test'}, None, '2', media=media)
+            operation, operation, 'grok-imagine-video-1.5', {'prompt': 'test'}, None, media=media)
 
     def quota(self):
         return self.service.calls.video_preflight('org')['video_quota']

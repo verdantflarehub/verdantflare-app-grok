@@ -25,12 +25,22 @@ class BudgetLedgerTests(unittest.TestCase):
         accounts.checked('org', 'admin', account['account_id'], 1, 'active')
         self.calls = Calls(self.store)
 
-    def reserve(self, operation, ceiling='2'):
-        return self.calls.reserve('org', 'video-mcp', operation, operation,
-                                  'grok-imagine-video', {'prompt': 'test'}, None, ceiling, media='video')
+    def reserve(self, operation, ceiling=None):
+        row, created = self.calls.reserve('org', 'video-mcp', operation, operation,
+                                  'grok-imagine-video', {'prompt': 'test'}, None, media='video')
+        # Reconstruct a persisted historical receipt, never send limits to new calls.
+        if ceiling and created:
+            import hashlib
+            import json
+            canonical = json.dumps([operation, 'grok-imagine-video', {'prompt': 'test'}, None,
+                                    ceiling, 'generate'], sort_keys=True, separators=(',', ':'))
+            with self.store.connect() as db:
+                db.execute('UPDATE channel_calls SET budget_limit_amount=?,reservation_amount=?,digest=? WHERE id=?',
+                           (ceiling, ceiling, hashlib.sha256(canonical.encode()).hexdigest(), row['id']))
+        return row, created
 
     def test_original_ceiling_survives_rejection_restart_and_idempotent_recovery(self):
-        row, created = self.reserve('rejected')
+        row, created = self.reserve('rejected', '2')
         self.assertTrue(created)
         self.calls.rejected(row['id'], 'provider_rejected')
         self.calls = Calls(self.store)

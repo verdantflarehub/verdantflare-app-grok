@@ -155,13 +155,13 @@ class Execution:
             db.execute('CREATE TABLE IF NOT EXISTS channel_results ('
                        'call_id TEXT PRIMARY KEY, ciphertext BLOB NOT NULL, created_at TEXT NOT NULL)')
 
-    def submit(self, organization, caller, operation, task, model, value, account, ceiling, *, capability='image'):
+    def submit(self, organization, caller, operation, task, model, value, account, *, capability='image'):
         if capability == 'video':
-            return self.submit_video(organization, caller, operation, task, model, value, account, ceiling)
+            return self.submit_video(organization, caller, operation, task, model, value, account)
         if model not in self.models:
             raise ValueError('capability_not_supported')
         value = payload(value)
-        row, fresh = self.calls.reserve(organization, caller, operation, task, model, value, account, ceiling,
+        row, fresh = self.calls.reserve(organization, caller, operation, task, model, value, account,
                                         action=value['action'], media='image')
         if not fresh:
             return self.calls.project(row)
@@ -218,11 +218,11 @@ class Execution:
             pass
         return self.calls.project(self.calls.get(organization, row['id'], caller))
 
-    def submit_video(self, organization, caller, operation, task, model, value, account, ceiling):
+    def submit_video(self, organization, caller, operation, task, model, value, account):
         if model not in self.video_models:
             raise ValueError('capability_not_supported')
         value = video_payload(value)
-        row, fresh = self.calls.reserve(organization, caller, operation, task, model, value, account, ceiling,
+        row, fresh = self.calls.reserve(organization, caller, operation, task, model, value, account,
                                         action='generate', media='video')
         if not fresh:
             return self.calls.project(row)

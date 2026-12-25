@@ -307,6 +307,16 @@ def create_execution(service, token):
             if not IDENTITY.fullmatch(org) or caller not in {'image-mcp', 'video-mcp'}:
                 raise APIError('forbidden', 403)
             if request.method == 'POST':
+                if request.url.path == '/v1/budget':
+                    value = await body(request)
+                    if set(value) != {'model_id', 'capability'}:
+                        raise APIError('unsupported_parameter', 422)
+                    video = caller == 'video-mcp'
+                    models = service.execution.video_models if video else service.execution.models
+                    if (value['model_id'] not in models
+                            or value['capability'] != ('video' if video else 'image')):
+                        raise APIError('capability_not_supported', 400)
+                    return response({'unit': 'USD', 'amount': None, 'reason': 'rate_unknown'})
                 if request.url.path == '/v1/calls/cleanup-unknown':
                     value = await body(request)
                     if set(value) - {'operation_ids'}:
@@ -339,7 +349,16 @@ def create_execution(service, token):
                     return response({'error': 'channel_unavailable', 'schema_version': 1,
                                      'accepted': False, 'state': 'rejected'}, 503)
                 value = await body(request, 64 * 1024 * 1024)
-                if set(value) - {'idempotency_key', 'task_id', 'model_id', 'capability', 'payload', 'account_id', 'budget_limit'}:
+                for part in (value, value.get('payload')):
+                    if not isinstance(part, dict):
+                        continue
+                    for key in ('budget_limit', 'budget_unit', 'price_ceiling', 'budget_per_call',
+                                'total_budget', 'points', 'platform_points'):
+                        if key in part:
+                            return response({'error': 'unsupported_parameter', 'field': key, 'accepted': False,
+                                             'message': 'Update the client before submitting.',
+                                             'state': 'rejected', 'schema_version': 1}, 422)
+                if set(value) - {'idempotency_key', 'task_id', 'model_id', 'capability', 'payload', 'account_id'}:
                     raise ValueError('invalid_request')
                 capability = value.get('capability')
                 if (caller == 'image-mcp' and capability != 'image') or (caller == 'video-mcp' and capability != 'video'):
@@ -352,7 +371,7 @@ def create_execution(service, token):
                     account = str(uuid.UUID(account))
                 return response(await run_in_threadpool(service.execution.submit, org, caller,
                     value['idempotency_key'], value['task_id'], value.get('model_id'), value.get('payload'),
-                    account, value.get('budget_limit'), capability=capability))
+                    account, capability=capability))
             if 'operation_id' in request.path_params:
                 return response(service.calls.by_operation(org, caller, request.path_params['operation_id']))
             call_id = str(request.path_params['call_id'])
@@ -373,7 +392,8 @@ def create_execution(service, token):
             return response({'error': 'call_not_found'}, 404)
         except (ValueError, TypeError, AttributeError):
             return response({'error': 'invalid_request'}, 400)
-    return Starlette(routes=[Route('/v1/capabilities', execute), Route('/v1/video-preflight', execute, methods=['POST']),
+    return Starlette(routes=[Route('/v1/budget', execute, methods=['POST']),
+                             Route('/v1/capabilities', execute), Route('/v1/video-preflight', execute, methods=['POST']),
         Route('/v1/calls', execute, methods=['POST']),
         Route('/v1/calls/cleanup-unknown', execute, methods=['POST']),
         Route('/v1/calls/by-idempotency/{operation_id}', execute),

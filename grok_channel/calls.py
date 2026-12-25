@@ -170,24 +170,22 @@ class Calls:
                             'budget_limit': total('budget_limit_amount'), 'reservation': total('current_reservation_amount'),
                             'settlement': total('settlement_amount')}}
 
-    def reserve(self, organization, caller, operation, task, model, payload, account_id, ceiling, *, action="generate", media="image"):
+    def reserve(self, organization, caller, operation, task, model, payload, account_id, *, action="generate", media="image"):
         if action not in {'generate', 'edit'} or media not in {'image', 'video'}:
             raise ValueError('invalid_operation')
-        # A ceiling is a reservation, never a fabricated preflight estimate or settlement.
-        if ceiling is None:
-            raise Conflict('cost_unknown')
-        ceiling = amount(ceiling)
-        if Decimal(ceiling) <= 0:
-            raise Conflict('cost_unknown')
-        canonical = json.dumps([task, model, payload, account_id, ceiling, action],
-                               sort_keys=True, separators=(',', ':'), ensure_ascii=False)
-        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        def identity_digest(legacy=()):
+            canonical = json.dumps([task, model, payload, account_id, *legacy, action],
+                                   sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+            return hashlib.sha256(canonical.encode()).hexdigest()
+
+        digest = identity_digest()
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             previous = db.execute('SELECT * FROM channel_calls WHERE organization_id=? AND caller_id=? AND operation_id=?',
                                   (organization, caller, operation)).fetchone()
             if previous:
-                if previous['digest'] != digest:
+                legacy = previous['budget_limit_amount'] or previous['reservation_amount']
+                if previous['digest'] not in (digest, identity_digest((legacy,))):
                     raise Conflict('idempotency_conflict')
                 return dict(previous), False
             if account_id:
@@ -201,31 +199,17 @@ class Calls:
                 raise Conflict('account_disabled')
             if account['authorization_state'] != 'active':
                 raise Conflict('authorization_not_verified')
-            # All keys sharing a quota subject share the same locked accounting boundary.
-            peers = db.execute('SELECT registration_json FROM channel_accounts WHERE organization_id=? AND quota_subject_id=?',
-                               (organization, account['quota_subject_id'])).fetchall()
-            limits = [Decimal(data['budget_limit']) for peer in peers
-                      if (data := json.loads(peer['registration_json'])).get('budget_limit') is not None]
             if media == 'video':
                 quota = video_quota.project(db, account, json.loads(account['registration_json']))
                 if quota['reason_code']:
                     raise Conflict(quota['reason_code'])
-            charges = db.execute('SELECT reservation_amount,settlement_amount,reservation_unknown FROM channel_calls '
-                                 'WHERE organization_id=? AND quota_subject_id=?',
-                                 (organization, account['quota_subject_id'])).fetchall()
-            if limits and any(row['reservation_unknown'] and row['settlement_amount'] is None for row in charges):
-                raise Conflict('historical_cost_unknown')
-            committed = sum((Decimal(row['settlement_amount']) if row['settlement_amount'] is not None
-                             else Decimal(row['reservation_amount']) for row in charges), Decimal(0))
-            if limits and committed + Decimal(ceiling) > min(limits):
-                raise Conflict('budget_exceeded')
             call_id, timestamp = str(uuid.uuid4()), now()
             db.execute('''INSERT INTO channel_calls
                 (id,organization_id,caller_id,operation_id,digest,task_id,account_id,credential_version,
-                 quota_subject_id,model_id,state,budget_limit_amount,reservation_amount,created_at,updated_at,api_url,proxy_json,action,media)
-                VALUES (?,?,?,?,?,?,?,?,?,?,'acceptance_unknown',?,?,?,?,?,?,?,?)''',
+                 quota_subject_id,model_id,state,reservation_amount,created_at,updated_at,api_url,proxy_json,action,media)
+                VALUES (?,?,?,?,?,?,?,?,?,?,'acceptance_unknown','0',?,?,?,?,?,?)''',
                 (call_id, organization, caller, operation, digest, task, account['id'],
-                 account['credential_version'], account['quota_subject_id'], model, ceiling, ceiling, timestamp, timestamp,
+                 account['credential_version'], account['quota_subject_id'], model, timestamp, timestamp,
                  account['api_url'], account['proxy_json'], action, media))
             return dict(db.execute('SELECT * FROM channel_calls WHERE id=?', (call_id,)).fetchone()), True
 
