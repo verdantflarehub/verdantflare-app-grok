@@ -120,6 +120,15 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(res.status_code, 200, res.text)
             self.assertEqual(res.json()['state'], 'completed')
 
+    def test_quote_controls_rejected_before_submission(self):
+        for field in ('budget', 'quote_id', 'approval', 'approved', 'approval_id', 'budget_approved'):
+            for extra in ({field: None}, {'payload': {field: None}}):
+                reply = self.submit(**extra)
+                self.assertEqual(reply.status_code, 422)
+                self.assertEqual(reply.json()['error'], 'unsupported_parameter')
+                self.assertEqual(reply.json()['field'], field)
+                self.assertFalse(reply.json()['accepted'])
+
     def test_invalid_parameters_never_reach_upstream(self):
         for change in ({'model_id':'unapproved'}, {'budget_limit':None}, {'capability':'video'},
             {'payload':{'prompt':'test','image':{'url':'https://unapproved.invalid/a.png'}}},
