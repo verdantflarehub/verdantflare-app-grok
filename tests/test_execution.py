@@ -63,6 +63,41 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM channel_calls").fetchone()[0], 0)
         self.assertFalse(self.requests)
 
+    def test_budget_catalog_uses_effective_models_and_never_submits(self):
+        def row(operation, model, state='enabled'):
+            return dict(type=operation.split('.')[0], operation=operation,
+                        model_id=model, execution_state=state)
+        model = 'grok-imagine-image-2.0'
+        metadata = dict(capabilities=[
+            row('image.generate', model), row('image.generate', model),
+            row('image.edit', model), row('image.generate', 'not-installed'),
+            row('video.generate', 'grok-imagine-video', 'adapter_connected_unverified')])
+        with patch('grok_channel.capabilities.load_metadata', return_value=metadata):
+            api = TestClient(create_execution(self.service, 'e'*40))
+        self.addCleanup(api.close)
+
+        def post(data, caller='image-mcp'):
+            return api.post('/v1/budget', headers=self.headers | {'X-Caller-Id': caller}, json=data)
+
+        query = dict(action='list', operation='image.generate')
+        rows = post(query).json()['models']
+        self.assertEqual([r['model_id'] for r in rows], [model])
+        self.assertIn('aspect_ratio', rows[0])
+        self.assertNotIn('aspect_ratio', post(query | dict(operation='image.edit')).json()['models'][0])
+        self.assertEqual(post(query, 'video-mcp').status_code, 403)
+        self.assertEqual(post(query | dict(operation='video.generate'), 'video-mcp').json()['models'], [])
+        quote = dict(action='quote', operation='image.generate', model_id=model, count=2,
+                     spec=dict(resolution='2k'))
+        self.assertEqual(post(quote).json(), dict(source='grok', operation='image.generate',
+                         model_id=model, count=2, status='unknown', amount=None, unit='USD',
+                         reason='rate_unknown'))
+        for change in (dict(count=True), dict(budget_limit=None), dict(spec={'prompt': 'private'}),
+                       dict(spec={'resolution': '4k'}), dict(action=None)):
+            self.assertEqual(post(quote | change).status_code, 422)
+        with self.service.calls.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM channel_calls').fetchone()[0], 0)
+        self.assertFalse(self.requests)
+
     def test_generate_once_and_read_encrypted_result_after_archival(self):
         response = self.submit(); self.assertEqual(response.status_code,200,response.text)
         result = response.json(); self.assertEqual(result['state'],'completed'); self.assertIsNone(result['budget']['amount'])

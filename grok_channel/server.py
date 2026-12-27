@@ -309,6 +309,11 @@ def create_execution(service, token):
             if request.method == 'POST':
                 if request.url.path == '/v1/budget':
                     value = await body(request)
+                    if 'action' in value:
+                        from .budget import inquiry
+                        data, status = inquiry(value, caller, project(metadata, caller, service.execution))
+                        return JSONResponse(data, status_code=status, headers={'Cache-Control': 'no-store'})
+                    # Existing MCP versions still send the two-field request during rollout.
                     if set(value) != {'model_id', 'capability'}:
                         raise APIError('unsupported_parameter', 422)
                     video = caller == 'video-mcp'
