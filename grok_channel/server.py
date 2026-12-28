@@ -322,22 +322,10 @@ def create_execution(service, token):
                     if dedicated and 'action' not in value:
                         access.record(caller, True, 403)
                         raise APIError('forbidden', 403)
-                    if 'action' in value:
-                        from .budget import inquiry
-                        data, status = inquiry(value, caller, project(metadata, caller, service.execution))
-                        access.record(caller, dedicated, status)
-                        return JSONResponse(data, status_code=status, headers={'Cache-Control': 'no-store'})
-                    if access:
-                        access.record(caller, False, 0)
-                    # Existing MCP versions still send the two-field request during rollout.
-                    if set(value) != {'model_id', 'capability'}:
-                        raise APIError('unsupported_parameter', 422)
-                    video = caller == 'video-mcp'
-                    models = service.execution.video_models if video else service.execution.models
-                    if (value['model_id'] not in models
-                            or value['capability'] != ('video' if video else 'image')):
-                        raise APIError('capability_not_supported', 400)
-                    return response({'unit': 'USD', 'amount': None, 'reason': 'rate_unknown'})
+                    from .budget import inquiry
+                    data, status = inquiry(value, caller, project(metadata, caller, service.execution))
+                    access.record(caller, dedicated, status)
+                    return JSONResponse(data, status_code=status, headers={'Cache-Control': 'no-store'})
                 if request.url.path == '/v1/calls/cleanup-unknown':
                     value = await body(request)
                     if set(value) - {'operation_ids'}:

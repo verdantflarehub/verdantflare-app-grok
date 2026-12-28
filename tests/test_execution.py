@@ -55,13 +55,31 @@ class ExecutionTests(unittest.TestCase):
         for media, model in (("image", "grok-imagine-image-2.0"), ("video", "grok-imagine-video")):
             headers = self.headers | {"X-Caller-Id": media + "-mcp"}
             quote = self.api.post("/v1/budget", headers=headers, json=dict(model_id=model, capability=media))
-            self.assertEqual(quote.json(), dict(unit='USD', amount=None, reason="rate_unknown"))
+            self.assertEqual(quote.status_code, 422)
         reply = self.submit(budget_limit="2")
         self.assertEqual(reply.status_code, 422)
         self.assertEqual(reply.json()["field"], "budget_limit")
         with self.service.calls.store.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM channel_calls").fetchone()[0], 0)
         self.assertFalse(self.requests)
+
+    def test_budget_pair_retires_shared_identity(self):
+        from grok_channel.quote_access import QuoteAccess
+        env = {'GROK_IMAGE_BUDGET_TOKEN': 'i' * 40, 'GROK_VIDEO_BUDGET_TOKEN': 'v' * 40}
+        self.assertEqual(QuoteAccess(env, 'GROK').shared, 'false')
+        from unittest.mock import patch
+        with patch.dict('os.environ', env, clear=True), TestClient(create_execution(self.service, 'e' * 40)) as api:
+            for domain, token in [('image', 'i'), ('video', 'v')]:
+                headers = self.headers | {'X-Caller-Id': domain + '-mcp'}
+                query = dict(action='list', operation=domain + '.generate')
+                self.assertEqual(api.post('/v1/budget', headers=headers, json=query).status_code, 403)
+                headers['Authorization'] = 'Bearer ' + token * 40
+                self.assertEqual(api.post('/v1/budget', headers=headers, json=query).status_code, 200)
+                headers['X-Caller-Id'] = 'video-mcp' if domain == 'image' else 'image-mcp'
+                self.assertEqual(api.post('/v1/budget', headers=headers, json=query).status_code, 403)
+        self.assertEqual(QuoteAccess({}, 'GROK').shared, 'true')
+        with self.assertRaises(ValueError):
+            QuoteAccess({'GROK_IMAGE_BUDGET_TOKEN': 'i' * 40}, 'GROK')
 
     def test_budget_catalog_uses_effective_models_and_never_submits(self):
         def row(operation, model, state='enabled'):
