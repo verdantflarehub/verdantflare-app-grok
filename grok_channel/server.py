@@ -286,13 +286,20 @@ def create_app(service=None, token=None):
 
 
 def create_execution(service, token):
+    from .quote_access import QuoteAccess
+    access = QuoteAccess(os.environ, "GROK", token)
     from .capabilities import load_metadata, project
     metadata = load_metadata()
 
     async def execute(request):
         try:
             authorization = request.headers.getlist('authorization')
-            if len(token) < 32 or len(authorization) != 1 or not hmac.compare_digest(authorization[0], 'Bearer ' + token):
+            dedicated = access.identity(request) if access else None
+            if dedicated:
+                if request.headers.getlist('x-caller-id') != [dedicated]:
+                    access.record(dedicated, True, 403)
+                    raise APIError('forbidden', 403)
+            elif len(token) < 32 or len(authorization) != 1 or not hmac.compare_digest(authorization[0].encode(), ('Bearer ' + token).encode()):
                 raise APIError('unauthorized', 401)
             if request.url.query or len(request.headers.getlist('x-caller-id')) != 1:
                 raise APIError('invalid_identity', 403)
@@ -308,11 +315,20 @@ def create_execution(service, token):
                 raise APIError('forbidden', 403)
             if request.method == 'POST':
                 if request.url.path == '/v1/budget':
+                    if caller in ('image-mcp', 'video-mcp') and not dedicated and access.shared == 'false':
+                        access.record(caller, False, 403)
+                        raise APIError('forbidden', 403)
                     value = await body(request)
+                    if dedicated and 'action' not in value:
+                        access.record(caller, True, 403)
+                        raise APIError('forbidden', 403)
                     if 'action' in value:
                         from .budget import inquiry
                         data, status = inquiry(value, caller, project(metadata, caller, service.execution))
+                        access.record(caller, dedicated, status)
                         return JSONResponse(data, status_code=status, headers={'Cache-Control': 'no-store'})
+                    if access:
+                        access.record(caller, False, 0)
                     # Existing MCP versions still send the two-field request during rollout.
                     if set(value) != {'model_id', 'capability'}:
                         raise APIError('unsupported_parameter', 422)
